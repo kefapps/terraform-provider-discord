@@ -48,11 +48,23 @@ func TestAccResourceDiscordManagedServerCommunity(t *testing.T) {
 		ProviderFactories: providerFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccResourceDiscordManagedServerCommunity(t, testServerID),
+				Config: testAccResourceDiscordManagedServerCommunity(t, testServerID, "Managed server acceptance"),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("discord_managed_server.community", "server_id", testServerID),
 					resource.TestCheckResourceAttr("discord_managed_server.community", "community_enabled", "true"),
 					resource.TestCheckResourceAttr("discord_managed_server.community", "description", "Managed server acceptance"),
+					resource.TestCheckResourceAttr("discord_managed_server.community", "preferred_locale", "en-US"),
+					resource.TestCheckResourceAttr("discord_managed_server.community", "verification_level", "1"),
+					resource.TestCheckResourceAttr("discord_managed_server.community", "default_message_notifications", "1"),
+					resource.TestCheckResourceAttr("discord_managed_server.community", "explicit_content_filter", "2"),
+				),
+			},
+			{
+				Config: testAccResourceDiscordManagedServerCommunity(t, testServerID, "Managed server acceptance updated"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("discord_managed_server.community", "server_id", testServerID),
+					resource.TestCheckResourceAttr("discord_managed_server.community", "community_enabled", "true"),
+					resource.TestCheckResourceAttr("discord_managed_server.community", "description", "Managed server acceptance updated"),
 					resource.TestCheckResourceAttr("discord_managed_server.community", "preferred_locale", "en-US"),
 					resource.TestCheckResourceAttr("discord_managed_server.community", "verification_level", "1"),
 					resource.TestCheckResourceAttr("discord_managed_server.community", "default_message_notifications", "1"),
@@ -123,7 +135,7 @@ func TestBuildServerMutableGuildParamsRequiresCommunityBindings(t *testing.T) {
 	}
 }
 
-func testAccResourceDiscordManagedServerCommunity(t *testing.T, serverID string) string {
+func testAccResourceDiscordManagedServerCommunity(t *testing.T, serverID string, description string) string {
 	ctx, err := (&Config{Token: "Bot " + os.Getenv("DISCORD_TOKEN")}).Client("acceptance")
 	if err != nil {
 		t.Fatalf("failed to build Discord client for managed server acceptance: %v", err)
@@ -141,7 +153,7 @@ func testAccResourceDiscordManagedServerCommunity(t *testing.T, serverID string)
 resource "discord_managed_server" "community" {
   server_id                     = "` + serverID + `"
   community_enabled             = true
-  description                   = "Managed server acceptance"
+  description                   = "` + description + `"
   preferred_locale              = "en-US"
   verification_level            = 1
   default_message_notifications = 1

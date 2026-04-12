@@ -614,7 +614,7 @@ func resourceServerRead(ctx context.Context, d *schema.ResourceData, m interface
 		d.Set("afk_channel_id", server.AfkChannelID)
 	}
 
-	if server.OwnerID != "" {
+	if d.Get("owner_id").(string) != "" && server.OwnerID != "" {
 		d.Set("owner_id", server.OwnerID)
 	}
 	roleMap := make([]map[string]interface{}, 0, len(server.Roles))
@@ -655,11 +655,6 @@ func resourceServerUpdate(ctx context.Context, d *schema.ResourceData, m interfa
 	if d.HasChange("owner_id") {
 		if hasOwner {
 			guildParams.OwnerID = ownerId.(string)
-			edit = true
-		}
-	} else {
-		if hasOwner {
-			guildParams.OwnerID = server.OwnerID
 			edit = true
 		}
 	}
