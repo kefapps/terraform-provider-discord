@@ -44,7 +44,7 @@ func resourceDiscordMessage() *schema.Resource {
 				Optional:     true,
 				Description:  "Text content of message. At least one of `content` or `embed` must be set.",
 				DiffSuppressFunc: func(k, old, new string, d *schema.ResourceData) bool {
-					return old == strings.TrimSuffix(new, "\r\n")
+					return strings.TrimRight(old, "\r\n") == strings.TrimRight(new, "\r\n")
 				},
 			},
 			"timestamp": {
@@ -338,7 +338,7 @@ func resourceMessageCreate(ctx context.Context, d *schema.ResourceData, m interf
 	if d.Get("pinned").(bool) {
 		pinError := client.ChannelMessagePin(channelId, message.ID, discordgo.WithContext(ctx))
 		if pinError != nil {
-			diags = append(diags, diag.Errorf("Failed to pin message %s in %s: %s", message.ID, channelId, err.Error())...)
+			diags = append(diags, diag.Errorf("Failed to pin message %s in %s: %s", message.ID, channelId, pinError.Error())...)
 		}
 	}
 

@@ -2,6 +2,9 @@ package discord
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -20,7 +23,7 @@ func resourceDiscordServerOnboarding() *schema.Resource {
 			StateContext: schema.ImportStatePassthroughContext,
 		},
 
-		Description: "Manages server onboarding configuration. Onboarding allows new members to customize their experience by answering questions that automatically assign roles and grant channel access. Requires at least 1 default channel.",
+		Description: "Manages server onboarding configuration. Onboarding allows new members to customize their experience by answering questions that automatically assign roles and grant channel access. Discord currently requires at least 7 default channels to enable onboarding, and at least 5 of them must allow @everyone to View and Send Messages.",
 
 		Schema: map[string]*schema.Schema{
 			"server_id": {
@@ -33,7 +36,7 @@ func resourceDiscordServerOnboarding() *schema.Resource {
 				Type:        schema.TypeBool,
 				Optional:    true,
 				Default:     true,
-				Description: "Whether onboarding is enabled. Requires minimum 1 default channel when enabled.",
+				Description: "Whether onboarding is enabled. Discord currently requires at least 7 default channels when enabled, and at least 5 of them must allow @everyone to View and Send Messages.",
 			},
 			"mode": {
 				Type:         schema.TypeInt,
@@ -46,7 +49,7 @@ func resourceDiscordServerOnboarding() *schema.Resource {
 				Type:        schema.TypeList,
 				Required:    true,
 				MinItems:    1,
-				Description: "Channel IDs that members get opted into automatically. Minimum 1 required.",
+				Description: "Channel IDs that members get opted into automatically. Discord currently requires at least 7 default channels when onboarding is enabled.",
 				Elem: &schema.Schema{
 					Type: schema.TypeString,
 				},
@@ -161,9 +164,17 @@ func resourceServerOnboardingCreate(ctx context.Context, d *schema.ResourceData,
 
 	serverID := d.Get("server_id").(string)
 
+	if diags := validateOnboardingPreconditions(d); diags != nil {
+		return diags
+	}
+
 	// Verify server exists
-	if _, err := client.Guild(serverID, discordgo.WithContext(ctx)); err != nil {
+	guild, err := client.Guild(serverID, discordgo.WithContext(ctx))
+	if err != nil {
 		return diag.Errorf("Server does not exist with ID %s: %s", serverID, err.Error())
+	}
+	if d.Get("enabled").(bool) && !hasGuildFeature(guild.Features, discordgo.GuildFeatureCommunity) {
+		return diag.Errorf("Discord onboarding can only be enabled on Community servers; server %s is missing the COMMUNITY feature", serverID)
 	}
 
 	// Build onboarding configuration
@@ -173,7 +184,7 @@ func resourceServerOnboardingCreate(ctx context.Context, d *schema.ResourceData,
 	// Create/update onboarding
 	result, err := client.GuildOnboardingEdit(serverID, onboarding, discordgo.WithContext(ctx))
 	if err != nil {
-		return diag.Errorf("Failed to create onboarding for server %s: %s", serverID, err.Error())
+		return diag.Errorf("Failed to create onboarding for server %s: %s", serverID, formatOnboardingAPIError(err))
 	}
 
 	// Set resource ID to server ID (onboarding is server-scoped)
@@ -207,6 +218,17 @@ func resourceServerOnboardingUpdate(ctx context.Context, d *schema.ResourceData,
 	client := m.(*Context).Session
 
 	serverID := d.Id()
+	guild, err := client.Guild(serverID, discordgo.WithContext(ctx))
+	if err != nil {
+		return diag.Errorf("Server does not exist with ID %s: %s", serverID, err.Error())
+	}
+
+	if diags := validateOnboardingPreconditions(d); diags != nil {
+		return diags
+	}
+	if d.Get("enabled").(bool) && !hasGuildFeature(guild.Features, discordgo.GuildFeatureCommunity) {
+		return diag.Errorf("Discord onboarding can only be enabled on Community servers; server %s is missing the COMMUNITY feature", serverID)
+	}
 
 	// Build updated onboarding configuration
 	onboarding := buildOnboardingFromResourceData(d)
@@ -215,7 +237,7 @@ func resourceServerOnboardingUpdate(ctx context.Context, d *schema.ResourceData,
 	// Update onboarding
 	result, err := client.GuildOnboardingEdit(serverID, onboarding, discordgo.WithContext(ctx))
 	if err != nil {
-		return diag.Errorf("Failed to update onboarding for server %s: %s", serverID, err.Error())
+		return diag.Errorf("Failed to update onboarding for server %s: %s", serverID, formatOnboardingAPIError(err))
 	}
 
 	// Update state with response data
@@ -358,6 +380,27 @@ func buildOnboardingFromResourceData(d *schema.ResourceData) *discordgo.GuildOnb
 	return onboarding
 }
 
+func validateOnboardingPreconditions(d *schema.ResourceData) diag.Diagnostics {
+	if !d.Get("enabled").(bool) {
+		return nil
+	}
+
+	defaultChannels := d.Get("default_channel_ids").([]interface{})
+	if len(defaultChannels) < 7 {
+		return diag.Errorf("Discord onboarding requires at least 7 default_channel_ids when enabled; Discord also requires at least 5 of them to allow @everyone to View and Send Messages")
+	}
+
+	return nil
+}
+
+func formatOnboardingAPIError(err error) string {
+	if strings.Contains(err.Error(), "350000") {
+		return fmt.Sprintf("%s. Discord requires at least 7 default channels, and at least 5 of them must allow @everyone to View and Send Messages", err.Error())
+	}
+
+	return err.Error()
+}
+
 // setOnboardingResourceData updates Terraform resource data from a GuildOnboarding object
 func setOnboardingResourceData(ctx context.Context, d *schema.ResourceData, onboarding *discordgo.GuildOnboarding) diag.Diagnostics {
 	var diags diag.Diagnostics
@@ -373,7 +416,7 @@ func setOnboardingResourceData(ctx context.Context, d *schema.ResourceData, onbo
 	}
 
 	if onboarding.DefaultChannelIDs != nil {
-		d.Set("default_channel_ids", onboarding.DefaultChannelIDs)
+		d.Set("default_channel_ids", normalizeOnboardingChannelOrder(d.Get("default_channel_ids").([]interface{}), onboarding.DefaultChannelIDs))
 	}
 
 	// Set prompts
@@ -425,4 +468,39 @@ func setOnboardingResourceData(ctx context.Context, d *schema.ResourceData, onbo
 	}
 
 	return diags
+}
+
+func normalizeOnboardingChannelOrder(reference []interface{}, actual []string) []string {
+	if len(actual) == 0 {
+		return actual
+	}
+
+	actualSet := make(map[string]struct{}, len(actual))
+	for _, id := range actual {
+		actualSet[id] = struct{}{}
+	}
+
+	ordered := make([]string, 0, len(actual))
+	for _, raw := range reference {
+		id, ok := raw.(string)
+		if !ok {
+			continue
+		}
+		if _, exists := actualSet[id]; exists {
+			ordered = append(ordered, id)
+			delete(actualSet, id)
+		}
+	}
+
+	if len(actualSet) == 0 {
+		return ordered
+	}
+
+	remaining := make([]string, 0, len(actualSet))
+	for id := range actualSet {
+		remaining = append(remaining, id)
+	}
+	sort.Strings(remaining)
+
+	return append(ordered, remaining...)
 }

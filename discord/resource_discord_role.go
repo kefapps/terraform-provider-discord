@@ -115,23 +115,17 @@ func resourceRoleCreate(ctx context.Context, d *schema.ResourceData, m interface
 	}
 
 	if newPosition, ok := d.GetOk("position"); ok {
-		var oldRole *discordgo.Role
-		for _, r := range server.Roles {
-			if r.Position == newPosition.(int) {
-				oldRole = r
-				break
-			}
-		}
-
-		param := []*discordgo.Role{{ID: role.ID, Position: newPosition.(int)}}
-		if oldRole != nil {
-			param = append(param, &discordgo.Role{ID: oldRole.ID, Position: role.Position})
-		}
-
-		if _, err := client.GuildRoleReorder(serverId, param, discordgo.WithContext(ctx)); err != nil {
-			diags = append(diags, diag.Errorf("Failed to re-order roles: %s", err.Error())...)
+		if moved, reorderDiags := reorderRoles(ctx, m, serverId, role, newPosition.(int)); len(reorderDiags) > 0 {
+			diags = append(diags, reorderDiags...)
 		} else {
-			d.Set("position", newPosition)
+			if moved {
+				d.Set("position", newPosition)
+				if refreshedRole, refreshedErr := getRole(ctx, client, serverId, role.ID); refreshedErr == nil && refreshedRole != nil {
+					role = refreshedRole
+				}
+			} else {
+				d.Set("position", role.Position)
+			}
 		}
 	} else {
 		d.Set("position", role.Position)
@@ -176,11 +170,6 @@ func resourceRoleUpdate(ctx context.Context, d *schema.ResourceData, m interface
 	client := m.(*Context).Session
 
 	serverId := d.Get("server_id").(string)
-	server, err := client.Guild(serverId)
-	if err != nil {
-		return diag.Errorf("Failed to fetch server %s: %s", serverId, err.Error())
-	}
-
 	roleId := d.Id()
 	role, err := getRole(ctx, client, serverId, roleId)
 	if err != nil {
@@ -194,23 +183,15 @@ func resourceRoleUpdate(ctx context.Context, d *schema.ResourceData, m interface
 
 	if d.HasChange("position") {
 		_, newPosition := d.GetChange("position")
-		var oldRole *discordgo.Role
-		for _, r := range server.Roles {
-			if r.Position == newPosition.(int) {
-				oldRole = r
-				break
-			}
-		}
-
-		param := []*discordgo.Role{{ID: role.ID, Position: newPosition.(int)}}
-		if oldRole != nil {
-			param = append(param, &discordgo.Role{ID: oldRole.ID, Position: role.Position})
-		}
-
-		if _, err := client.GuildRoleReorder(serverId, param, discordgo.WithContext(ctx)); err != nil {
-			diags = append(diags, diag.Errorf("Failed to re-order roles: %s", err.Error())...)
+		if moved, reorderDiags := reorderRoles(ctx, m, serverId, role, newPosition.(int)); len(reorderDiags) > 0 {
+			diags = append(diags, reorderDiags...)
 		} else {
-			d.Set("position", newPosition)
+			if moved {
+				d.Set("position", newPosition)
+				if refreshedRole, refreshedErr := getRole(ctx, client, serverId, roleId); refreshedErr == nil && refreshedRole != nil {
+					role = refreshedRole
+				}
+			}
 		}
 	}
 
