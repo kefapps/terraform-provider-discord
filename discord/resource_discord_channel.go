@@ -126,6 +126,24 @@ func validateChannel(d *schema.ResourceData) (bool, error) {
 		}
 	}
 
+	if channelType == "forum" {
+		if _, ok := d.GetOk("bitrate"); ok {
+			return false, errors.New("bitrate is not allowed on forum channels")
+		}
+		if _, ok := d.GetOk("user_limit"); ok {
+			if d.Get("user_limit").(int) > 0 {
+				return false, errors.New("user_limit is not allowed on forum channels")
+			}
+		}
+		name := d.Get("name").(string)
+		if strings.ToLower(name) != name {
+			return false, errors.New("name must be lowercase")
+		}
+		if err := validateForumChannelSettings(d); err != nil {
+			return false, err
+		}
+	}
+
 	return true, nil
 }
 
@@ -145,21 +163,27 @@ func resourceChannelCreate(ctx context.Context, d *schema.ResourceData, m interf
 	}
 
 	var (
-		topic     string
-		bitrate   = 64000
-		userlimit int
-		nsfw      bool
-		parentId  string
+		topic            string
+		bitrate          = 64000
+		userlimit        int
+		nsfw             bool
+		parentId         string
+		rateLimitPerUser int
 	)
 
 	switch channelType {
-	case "text", "news":
+	case "text", "news", "forum":
 		{
 			if v, ok := d.GetOk("topic"); ok {
 				topic = v.(string)
 			}
 			if v, ok := d.GetOk("nsfw"); ok {
 				nsfw = v.(bool)
+			}
+			if channelType == "forum" {
+				if v, ok := d.GetOk("rate_limit_per_user"); ok {
+					rateLimitPerUser = v.(int)
+				}
 			}
 		}
 	case "voice":
@@ -181,18 +205,29 @@ func resourceChannelCreate(ctx context.Context, d *schema.ResourceData, m interf
 		}
 	}
 	channel, err := client.GuildChannelCreateComplex(serverId, discordgo.GuildChannelCreateData{
-		Name:      d.Get("name").(string),
-		Type:      channelTypeInt,
-		Topic:     topic,
-		Bitrate:   bitrate,
-		UserLimit: userlimit,
-		Position:  d.Get("position").(int),
-		ParentID:  parentId,
-		NSFW:      nsfw,
+		Name:             d.Get("name").(string),
+		Type:             channelTypeInt,
+		Topic:            topic,
+		Bitrate:          bitrate,
+		UserLimit:        userlimit,
+		RateLimitPerUser: rateLimitPerUser,
+		Position:         d.Get("position").(int),
+		ParentID:         parentId,
+		NSFW:             nsfw,
 	}, discordgo.WithContext(ctx))
 
 	if err != nil {
 		return diag.Errorf("Failed to create channel: %s", err.Error())
+	}
+
+	if channelType == "forum" {
+		forumEdit, hasChanges := buildForumChannelAdvancedEdit(d, true)
+		if hasChanges {
+			channel, err = client.ChannelEditComplex(channel.ID, forumEdit, discordgo.WithContext(ctx))
+			if err != nil {
+				return diag.Errorf("Failed to configure forum channel %s: %s", channel.ID, err.Error())
+			}
+		}
 	}
 
 	d.SetId(channel.ID)
@@ -238,10 +273,21 @@ func resourceChannelRead(ctx context.Context, d *schema.ResourceData, m interfac
 	d.Set("position", channel.Position)
 
 	switch channelType {
-	case "text", "news":
+	case "text", "news", "forum":
 		{
 			d.Set("topic", channel.Topic)
 			d.Set("nsfw", channel.NSFW)
+			if channelType == "forum" {
+				d.Set("rate_limit_per_user", channel.RateLimitPerUser)
+				d.Set("available_tag", flattenForumTags(channel.AvailableTags))
+				d.Set("default_reaction_emoji", flattenForumDefaultReaction(channel.DefaultReactionEmoji))
+				if channel.DefaultSortOrder == nil {
+					d.Set("default_sort_order", nil)
+				} else {
+					d.Set("default_sort_order", int(*channel.DefaultSortOrder))
+				}
+				d.Set("default_forum_layout", int(channel.DefaultForumLayout))
+			}
 		}
 	case "voice":
 		{
@@ -284,23 +330,29 @@ func resourceChannelUpdate(ctx context.Context, d *schema.ResourceData, m interf
 	channelType := d.Get("type").(string)
 
 	var (
-		name      string
-		position  int
-		topic     string
-		nsfw      bool
-		bitRate   = 64000
-		userLimit int
-		parentId  string
+		name                 string
+		position             int
+		topic                string
+		nsfw                 bool
+		bitRate              = 64000
+		userLimit            int
+		parentId             string
+		rateLimitPerUser     int
+		rateLimitPerUserEdit *int
 	)
 
 	name = map[bool]string{true: d.Get("name").(string), false: channel.Name}[d.HasChange("name")]
 	position = map[bool]int{true: d.Get("position").(int), false: channel.Position}[d.HasChange("position")]
 
 	switch channelType {
-	case "text", "news":
+	case "text", "news", "forum":
 		{
 			topic = map[bool]string{true: d.Get("topic").(string), false: channel.Topic}[d.HasChange("topic")]
 			nsfw = map[bool]bool{true: d.Get("nsfw").(bool), false: channel.NSFW}[d.HasChange("nsfw")]
+			if channelType == "forum" {
+				rateLimitPerUser = map[bool]int{true: d.Get("rate_limit_per_user").(int), false: channel.RateLimitPerUser}[d.HasChange("rate_limit_per_user")]
+				rateLimitPerUserEdit = &rateLimitPerUser
+			}
 		}
 	case "voice":
 		{
@@ -314,16 +366,27 @@ func resourceChannelUpdate(ctx context.Context, d *schema.ResourceData, m interf
 		parentId = map[bool]string{true: id, false: ""}[d.Get("category").(string) != ""]
 	}
 	channel, err := client.ChannelEditComplex(d.Id(), &discordgo.ChannelEdit{
-		Name:      name,
-		Position:  &position,
-		Topic:     topic,
-		NSFW:      &nsfw,
-		Bitrate:   bitRate,
-		UserLimit: userLimit,
-		ParentID:  parentId,
+		Name:             name,
+		Position:         &position,
+		Topic:            topic,
+		NSFW:             &nsfw,
+		Bitrate:          bitRate,
+		UserLimit:        userLimit,
+		RateLimitPerUser: rateLimitPerUserEdit,
+		ParentID:         parentId,
 	}, discordgo.WithContext(ctx))
 	if err != nil {
 		return diag.Errorf("Failed to update channel %s: %s", d.Id(), err.Error())
+	}
+
+	if channelType == "forum" {
+		forumEdit, hasChanges := buildForumChannelAdvancedEdit(d, false)
+		if hasChanges {
+			channel, err = client.ChannelEditComplex(d.Id(), forumEdit, discordgo.WithContext(ctx))
+			if err != nil {
+				return diag.Errorf("Failed to update forum settings for channel %s: %s", d.Id(), err.Error())
+			}
+		}
 	}
 
 	if channelType != "category" {

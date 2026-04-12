@@ -7,7 +7,7 @@ description: |-
 
 # discord Provider
 
-This is a fork of [Chaotic-Logic/terraform-provider-discord](https://github.com/Chaotic-Logic/terraform-provider-discord).
+This provider is maintained as the Kefjbo fork of [Lucky3028/terraform-provider-discord](https://github.com/Lucky3028/terraform-provider-discord), itself originally forked from [Chaotic-Logic/terraform-provider-discord](https://github.com/Chaotic-Logic/terraform-provider-discord).
 
 The Discord provider is used to interact with the Discord API. It requires proper credentials before it can be used.
 

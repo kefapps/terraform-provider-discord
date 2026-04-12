@@ -73,6 +73,39 @@ func baseServerSchema() map[string]*schema.Schema {
 			Description:  "How many seconds before moving an AFK user.",
 			ValidateFunc: validation.IntInSlice([]int{60, 300, 900, 1800, 3600}),
 		},
+		"description": {
+			Type:        schema.TypeString,
+			Optional:    true,
+			Description: "Description of the server.",
+		},
+		"preferred_locale": {
+			Type:        schema.TypeString,
+			Optional:    true,
+			Description: "Preferred locale of the server.",
+		},
+		"rules_channel_id": {
+			Type:        schema.TypeString,
+			Optional:    true,
+			Description: "ID of the rules channel for Community servers.",
+		},
+		"public_updates_channel_id": {
+			Type:        schema.TypeString,
+			Optional:    true,
+			Description: "ID of the public updates channel for Community servers.",
+		},
+		"premium_progress_bar_enabled": {
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Whether the server boost progress bar is enabled.",
+		},
+		"community_enabled": {
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Description: "Adds the COMMUNITY feature without removing any existing features.",
+			DiffSuppressFunc: func(_ string, _ string, new string, _ *schema.ResourceData) bool {
+				return new == "false"
+			},
+		},
 		"icon_url": {
 			Type:        schema.TypeString,
 			Optional:    true,
@@ -183,6 +216,218 @@ func managedServerSchema() map[string]*schema.Schema {
 	return res
 }
 
+func hasGuildFeature(features []discordgo.GuildFeature, target discordgo.GuildFeature) bool {
+	for _, feature := range features {
+		if feature == target {
+			return true
+		}
+	}
+
+	return false
+}
+
+func mergeGuildFeatures(features []discordgo.GuildFeature, target discordgo.GuildFeature) []discordgo.GuildFeature {
+	if hasGuildFeature(features, target) {
+		return features
+	}
+
+	merged := make([]discordgo.GuildFeature, 0, len(features)+1)
+	merged = append(merged, features...)
+	merged = append(merged, target)
+
+	return merged
+}
+
+func communityFieldsConfigured(d *schema.ResourceData, includeAll bool) bool {
+	keys := []string{
+		"description",
+		"preferred_locale",
+		"rules_channel_id",
+		"public_updates_channel_id",
+		"premium_progress_bar_enabled",
+	}
+
+	for _, key := range keys {
+		if includeAll {
+			if key == "premium_progress_bar_enabled" {
+				if _, ok := d.GetOkExists(key); ok {
+					return true
+				}
+				continue
+			}
+
+			if _, ok := d.GetOk(key); ok {
+				return true
+			}
+			continue
+		}
+
+		if d.HasChange(key) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func buildServerMutableGuildParams(d *schema.ResourceData, server *discordgo.Guild, includeAll bool) (*discordgo.GuildParams, bool, error) {
+	params := &discordgo.GuildParams{}
+	edit := false
+
+	if includeAll {
+		if v, ok := d.GetOk("icon_url"); ok {
+			params.Icon = imgbase64.FromRemote(v.(string))
+			edit = true
+		}
+		if v, ok := d.GetOk("icon_data_uri"); ok {
+			params.Icon = v.(string)
+			edit = true
+		}
+		if v, ok := d.GetOk("splash_url"); ok {
+			params.Splash = imgbase64.FromRemote(v.(string))
+			edit = true
+		}
+		if v, ok := d.GetOk("splash_data_uri"); ok {
+			params.Splash = v.(string)
+			edit = true
+		}
+		if v, ok := d.GetOk("afk_channel_id"); ok {
+			params.AfkChannelID = v.(string)
+			edit = true
+		}
+
+		params.Region = d.Get("region").(string)
+		params.AfkTimeout = d.Get("afk_timeout").(int)
+		params.DefaultMessageNotifications = d.Get("default_message_notifications").(int)
+		params.ExplicitContentFilter = d.Get("explicit_content_filter").(int)
+		verificationLevel := discordgo.VerificationLevel(d.Get("verification_level").(int))
+		params.VerificationLevel = &verificationLevel
+		edit = true
+	} else {
+		if d.HasChange("icon_url") {
+			params.Icon = imgbase64.FromRemote(d.Get("icon_url").(string))
+			edit = true
+		}
+		if d.HasChange("icon_data_uri") {
+			params.Icon = d.Get("icon_data_uri").(string)
+			edit = true
+		}
+		if d.HasChange("splash_url") {
+			params.Splash = imgbase64.FromRemote(d.Get("splash_url").(string))
+			edit = true
+		}
+		if d.HasChange("splash_data_uri") {
+			params.Splash = d.Get("splash_data_uri").(string)
+			edit = true
+		}
+		if d.HasChange("afk_channel_id") {
+			params.AfkChannelID = d.Get("afk_channel_id").(string)
+			edit = true
+		}
+		if d.HasChange("afk_timeout") {
+			params.AfkTimeout = d.Get("afk_timeout").(int)
+			edit = true
+		}
+		if d.HasChange("verification_level") {
+			verificationLevel := discordgo.VerificationLevel(d.Get("verification_level").(int))
+			params.VerificationLevel = &verificationLevel
+			edit = true
+		}
+		if d.HasChange("default_message_notifications") {
+			params.DefaultMessageNotifications = d.Get("default_message_notifications").(int)
+			edit = true
+		}
+		if d.HasChange("explicit_content_filter") {
+			params.ExplicitContentFilter = d.Get("explicit_content_filter").(int)
+			edit = true
+		}
+		if d.HasChange("name") {
+			params.Name = d.Get("name").(string)
+			edit = true
+		}
+		if d.HasChange("region") {
+			params.Region = d.Get("region").(string)
+			edit = true
+		}
+	}
+
+	hasCommunity := hasGuildFeature(server.Features, discordgo.GuildFeatureCommunity)
+	enableCommunity := false
+	if includeAll {
+		if v, ok := d.GetOkExists("community_enabled"); ok {
+			enableCommunity = v.(bool)
+		}
+	} else if d.HasChange("community_enabled") {
+		enableCommunity = d.Get("community_enabled").(bool)
+	}
+
+	if communityFieldsConfigured(d, includeAll) && !hasCommunity && !enableCommunity {
+		return nil, false, fmt.Errorf("community fields require an existing COMMUNITY server or community_enabled = true")
+	}
+
+	if enableCommunity {
+		rulesChannelID, ok := d.GetOk("rules_channel_id")
+		if !ok || rulesChannelID.(string) == "" {
+			return nil, false, fmt.Errorf("rules_channel_id must be set when community_enabled = true")
+		}
+		publicUpdatesChannelID, ok := d.GetOk("public_updates_channel_id")
+		if !ok || publicUpdatesChannelID.(string) == "" {
+			return nil, false, fmt.Errorf("public_updates_channel_id must be set when community_enabled = true")
+		}
+
+		params.Features = mergeGuildFeatures(server.Features, discordgo.GuildFeatureCommunity)
+		edit = true
+	}
+
+	if includeAll {
+		if v, ok := d.GetOk("description"); ok {
+			params.Description = v.(string)
+			edit = true
+		}
+		if v, ok := d.GetOk("preferred_locale"); ok {
+			params.PreferredLocale = discordgo.Locale(v.(string))
+			edit = true
+		}
+		if v, ok := d.GetOk("rules_channel_id"); ok {
+			params.RulesChannelID = v.(string)
+			edit = true
+		}
+		if v, ok := d.GetOk("public_updates_channel_id"); ok {
+			params.PublicUpdatesChannelID = v.(string)
+			edit = true
+		}
+		if v, ok := d.GetOkExists("premium_progress_bar_enabled"); ok {
+			value := v.(bool)
+			params.PremiumProgressBarEnabled = &value
+			edit = true
+		}
+	} else {
+		if d.HasChange("description") {
+			params.Description = d.Get("description").(string)
+			edit = true
+		}
+		if d.HasChange("preferred_locale") {
+			params.PreferredLocale = discordgo.Locale(d.Get("preferred_locale").(string))
+			edit = true
+		}
+		if d.HasChange("rules_channel_id") {
+			params.RulesChannelID = d.Get("rules_channel_id").(string)
+			edit = true
+		}
+		if d.HasChange("public_updates_channel_id") {
+			params.PublicUpdatesChannelID = d.Get("public_updates_channel_id").(string)
+			edit = true
+		}
+		if d.HasChange("premium_progress_bar_enabled") {
+			value := d.Get("premium_progress_bar_enabled").(bool)
+			params.PremiumProgressBarEnabled = &value
+			edit = true
+		}
+	}
+
+	return params, edit, nil
+}
+
 func serverSchema() map[string]*schema.Schema {
 	res := baseServerSchema()
 
@@ -233,55 +478,23 @@ func resourceDiscordManagedServer() *schema.Resource {
 func resourceServerCreate(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
 	var diags diag.Diagnostics
 	client := m.(*Context).Session
-
-	icon := ""
-	if v, ok := d.GetOk("icon_url"); ok {
-		icon = imgbase64.FromRemote(v.(string))
-	}
-	if v, ok := d.GetOk("icon_data_uri"); ok {
-		icon = v.(string)
-	}
-
 	name := d.Get("name").(string)
+	guildParams, edit, err := buildServerMutableGuildParams(d, &discordgo.Guild{}, true)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
 	// DiscordGo doesn't support creating a server with anything apart from a name.
 	server, err := client.GuildCreate(name, discordgo.WithContext(ctx))
 	if err != nil {
 		return diag.Errorf("Failed to create server: %s", err.Error())
 	}
 
-	splash := ""
-	if v, ok := d.GetOk("splash_url"); ok {
-		splash = imgbase64.FromRemote(v.(string))
-	}
-	if v, ok := d.GetOk("splash_data_uri"); ok {
-		splash = v.(string)
-	}
-	if splash != "" {
-	}
-
-	afkChannel := server.AfkChannelID
-	if v, ok := d.GetOk("afk_channel_id"); ok {
-		afkChannel = v.(string)
-	}
-	afkTimeOut := server.AfkTimeout
-	if v, ok := d.GetOk("afk_timeout"); ok {
-		// The value has been already validated, so this cast is safe.
-		afkTimeOut = v.(int)
-	}
-
-	verificationLevel := discordgo.VerificationLevel(d.Get("verification_level").(int))
-	server, err = client.GuildEdit(server.ID, &discordgo.GuildParams{
-		Icon:                        icon,
-		Region:                      d.Get("region").(string),
-		VerificationLevel:           &verificationLevel,
-		DefaultMessageNotifications: d.Get("default_message_notifications").(int),
-		ExplicitContentFilter:       d.Get("explicit_content_filter").(int),
-		AfkChannelID:                afkChannel,
-		AfkTimeout:                  afkTimeOut,
-		Splash:                      splash,
-	}, discordgo.WithContext(ctx))
-	if err != nil {
-		return diag.Errorf("Failed to edit server: %s", err.Error())
+	if edit {
+		server, err = client.GuildEdit(server.ID, guildParams, discordgo.WithContext(ctx))
+		if err != nil {
+			return diag.Errorf("Failed to edit server: %s", err.Error())
+		}
 	}
 
 	for _, channel := range server.Channels {
@@ -361,6 +574,11 @@ func resourceServerRead(ctx context.Context, d *schema.ResourceData, m interface
 	d.Set("afk_timeout", server.AfkTimeout)
 	d.Set("icon_hash", server.Icon)
 	d.Set("splash_hash", server.Splash)
+	d.Set("description", server.Description)
+	d.Set("preferred_locale", string(server.PreferredLocale))
+	d.Set("rules_channel_id", server.RulesChannelID)
+	d.Set("public_updates_channel_id", server.PublicUpdatesChannelID)
+	d.Set("community_enabled", hasGuildFeature(server.Features, discordgo.GuildFeatureCommunity))
 	d.Set("verification_level", server.VerificationLevel)
 	d.Set("default_message_notifications", server.DefaultMessageNotifications)
 	d.Set("explicit_content_filter", server.ExplicitContentFilter)
@@ -372,7 +590,7 @@ func resourceServerRead(ctx context.Context, d *schema.ResourceData, m interface
 	if d.Get("owner_id").(string) != "" && server.OwnerID != "" {
 		d.Set("owner_id", server.OwnerID)
 	}
-	roleMap := make([]map[string]interface{}, len(server.Roles))
+	roleMap := make([]map[string]interface{}, 0, len(server.Roles))
 	for _, role := range server.Roles {
 		roleMap = append(roleMap, map[string]interface{}{
 			"name":        role.Name,
@@ -398,59 +616,9 @@ func resourceServerUpdate(ctx context.Context, d *schema.ResourceData, m interfa
 		return diag.Errorf("Error fetching server: %s", err.Error())
 	}
 
-	guildParams := &discordgo.GuildParams{}
-	edit := false
-
-	if d.HasChange("icon_url") {
-		guildParams.Icon = imgbase64.FromRemote(d.Get("icon_url").(string))
-		edit = true
-	}
-	if d.HasChange("icon_data_uri") {
-		guildParams.Icon = d.Get("icon_data_uri").(string)
-		edit = true
-	}
-	if d.HasChange("splash_url") {
-		guildParams.Splash = imgbase64.FromRemote(d.Get("splash_url").(string))
-		edit = true
-	}
-	if d.HasChange("splash_data_uri") {
-		guildParams.Splash = d.Get("splash_data_uri").(string)
-		edit = true
-	}
-	if d.HasChange("afk_channel_id") {
-		guildParams.AfkChannelID = d.Get("afk_channel_id").(string)
-		edit = true
-	}
-	if d.HasChange("afk_timeout") {
-		guildParams.AfkTimeout = d.Get("afk_timeout").(int)
-		edit = true
-	}
-
-	if d.HasChange("owner_id") {
-		guildParams.OwnerID = d.Get("owner_id").(string)
-		edit = true
-	}
-	if d.HasChange("verification_level") {
-		verificationLevel := discordgo.VerificationLevel(d.Get("verification_level").(int))
-		guildParams.VerificationLevel = &verificationLevel
-		edit = true
-	}
-
-	if d.HasChange("default_message_notifications") {
-		guildParams.DefaultMessageNotifications = d.Get("default_message_notifications").(int)
-		edit = true
-	}
-	if d.HasChange("explicit_content_filter") {
-		guildParams.ExplicitContentFilter = d.Get("explicit_content_filter").(int)
-		edit = true
-	}
-	if d.HasChange("name") {
-		guildParams.Name = d.Get("name").(string)
-		edit = true
-	}
-	if d.HasChange("region") {
-		guildParams.Region = d.Get("region").(string)
-		edit = true
+	guildParams, edit, err := buildServerMutableGuildParams(d, server, false)
+	if err != nil {
+		return diag.FromErr(err)
 	}
 
 	ownerId, hasOwner := d.GetOk("owner_id")

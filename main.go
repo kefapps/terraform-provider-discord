@@ -5,7 +5,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/plugin"
 
-	"github.com/lucky3028/discord-terraform/discord"
+	"github.com/kefjbo/terraform-provider-discord/discord"
 )
 
 // Run "go generate" to format example terraform files and generate the docs for the registry/website

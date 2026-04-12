@@ -1,4 +1,4 @@
-module github.com/lucky3028/discord-terraform
+module github.com/kefjbo/terraform-provider-discord
 
 go 1.25.0
 
