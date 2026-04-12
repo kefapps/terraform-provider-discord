@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"errors"
 	"fmt"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
@@ -210,6 +211,7 @@ func managedServerSchema() map[string]*schema.Schema {
 	res["name"] = &schema.Schema{
 		Type:        schema.TypeString,
 		Optional:    true,
+		Computed:    true,
 		Description: "Name of the server.",
 	}
 
@@ -375,8 +377,10 @@ func buildServerMutableGuildParams(d *schema.ResourceData, server *discordgo.Gui
 			return nil, false, fmt.Errorf("public_updates_channel_id must be set when community_enabled = true")
 		}
 
-		params.Features = mergeGuildFeatures(server.Features, discordgo.GuildFeatureCommunity)
-		edit = true
+		if !hasCommunity {
+			params.Features = mergeGuildFeatures(server.Features, discordgo.GuildFeatureCommunity)
+			edit = true
+		}
 	}
 
 	if includeAll {
@@ -543,7 +547,7 @@ func resourceServerCreate(ctx context.Context, d *schema.ResourceData, m interfa
 }
 
 func resourceServerManagedCreate(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
-	var diags diag.Diagnostics
+	client := m.(*Context).Session
 
 	serverIdInterface, ok := d.GetOk("server_id")
 	if !ok {
@@ -556,7 +560,31 @@ func resourceServerManagedCreate(ctx context.Context, d *schema.ResourceData, m 
 
 	d.SetId(serverId)
 
-	return diags
+	server, err := client.Guild(serverId, discordgo.WithContext(ctx))
+	if err != nil {
+		return diag.Errorf("Error fetching server: %s", err.Error())
+	}
+	if diags := validateManagedServerCommunityChannels(ctx, client, server, d); diags != nil {
+		return diags
+	}
+
+	guildParams, edit, err := buildServerMutableGuildParams(d, server, true)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
+	if ownerID, ok := d.GetOk("owner_id"); ok {
+		guildParams.OwnerID = ownerID.(string)
+		edit = true
+	}
+
+	if edit {
+		if _, err := client.GuildEdit(server.ID, guildParams, discordgo.WithContext(ctx)); err != nil {
+			return diag.Errorf("Failed to edit server: %s", err.Error())
+		}
+	}
+
+	return resourceServerRead(ctx, d, m)
 }
 
 func resourceServerRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
@@ -586,7 +614,6 @@ func resourceServerRead(ctx context.Context, d *schema.ResourceData, m interface
 		d.Set("afk_channel_id", server.AfkChannelID)
 	}
 
-	// We don't want to set the owner to null, should only change this if it's changing to something else
 	if d.Get("owner_id").(string) != "" && server.OwnerID != "" {
 		d.Set("owner_id", server.OwnerID)
 	}
@@ -615,6 +642,9 @@ func resourceServerUpdate(ctx context.Context, d *schema.ResourceData, m interfa
 	if err != nil {
 		return diag.Errorf("Error fetching server: %s", err.Error())
 	}
+	if diags := validateManagedServerCommunityChannels(ctx, client, server, d); diags != nil {
+		return diags
+	}
 
 	guildParams, edit, err := buildServerMutableGuildParams(d, server, false)
 	if err != nil {
@@ -627,11 +657,6 @@ func resourceServerUpdate(ctx context.Context, d *schema.ResourceData, m interfa
 			guildParams.OwnerID = ownerId.(string)
 			edit = true
 		}
-	} else {
-		if hasOwner {
-			guildParams.OwnerID = server.OwnerID
-			edit = true
-		}
 	}
 
 	if edit {
@@ -641,6 +666,37 @@ func resourceServerUpdate(ctx context.Context, d *schema.ResourceData, m interfa
 	}
 
 	return diags
+}
+
+func validateManagedServerCommunityChannels(ctx context.Context, client *discordgo.Session, server *discordgo.Guild, d *schema.ResourceData) diag.Diagnostics {
+	fields := []string{"rules_channel_id", "public_updates_channel_id"}
+	for _, field := range fields {
+		channelID := d.Get(field).(string)
+		if err := validateTextCompatibleChannel(ctx, client, server.ID, field, channelID); err != nil {
+			if shouldTolerateManagedServerChannelValidationError(err, server, field, channelID) {
+				continue
+			}
+			return diag.FromErr(err)
+		}
+	}
+
+	return nil
+}
+
+func shouldTolerateManagedServerChannelValidationError(err error, server *discordgo.Guild, field string, channelID string) bool {
+	var restErr *discordgo.RESTError
+	if !errors.As(err, &restErr) || restErr.Message == nil || restErr.Message.Code != discordgo.ErrCodeMissingAccess {
+		return false
+	}
+
+	switch field {
+	case "rules_channel_id":
+		return server.RulesChannelID == channelID
+	case "public_updates_channel_id":
+		return server.PublicUpdatesChannelID == channelID
+	default:
+		return false
+	}
 }
 
 func resourceServerDelete(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {

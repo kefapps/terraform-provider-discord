@@ -2,16 +2,50 @@
 page_title: "{{.ProviderShortName}} Provider"
 subcategory: ""
 description: |-
-{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+  Kefjbo-maintained GPL fork of the Discord Terraform provider, covering the upstream core surfaces plus Community-focused extensions such as managed servers, forum channels, onboarding, and welcome screens.
 ---
 
 # {{.ProviderShortName}} Provider
 
 This provider is maintained as the Kefjbo fork of [Lucky3028/terraform-provider-discord](https://github.com/Lucky3028/terraform-provider-discord), itself originally forked from [Chaotic-Logic/terraform-provider-discord](https://github.com/Chaotic-Logic/terraform-provider-discord).
 
-The Discord provider is used to interact with the Discord API. It requires proper credentials before it can be used.
+This fork keeps the upstream GPL license and is intended to be consumed locally before any public Terraform Registry release.
 
-Use the navigation on the left to read more about the resources and data sources.
+## Surface Status
+
+Stable core surfaces:
+
+- `discord_server`
+- `discord_managed_server`
+- `discord_category_channel`
+- `discord_text_channel`
+- `discord_voice_channel`
+- `discord_news_channel`
+- `discord_forum_channel`
+- `discord_channel_permission`
+- `discord_invite`
+- `discord_role`
+- `discord_role_everyone`
+- `discord_member_roles`
+- `discord_message`
+- `discord_system_channel`
+- `discord_webhook`
+
+Experimental Community surfaces:
+
+- `discord_server_onboarding`
+- `discord_welcome_screen`
+
+## End-to-end Examples
+
+- `examples/community-server-minimal`
+- `examples/community-server-with-forums-and-onboarding`
+
+## Credentials
+
+The Discord provider is used to interact with the Discord API. It requires proper credentials before it can be used. You can pass the token explicitly or rely on the `DISCORD_TOKEN` environment variable.
+
+Use the navigation on the left to read more about the resources, data sources, and generated schemas.
 
 ## Example Usage
 

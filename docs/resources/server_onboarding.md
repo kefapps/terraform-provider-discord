@@ -3,12 +3,12 @@
 page_title: "discord_server_onboarding Resource - discord"
 subcategory: ""
 description: |-
-  Manages server onboarding configuration. Onboarding allows new members to customize their experience by answering questions that automatically assign roles and grant channel access. Requires at least 1 default channel.
+  Manages server onboarding configuration. Onboarding allows new members to customize their experience by answering questions that automatically assign roles and grant channel access. Discord currently requires at least 7 default channels to enable onboarding, and at least 5 of them must allow @everyone to View and Send Messages.
 ---
 
 # discord_server_onboarding (Resource)
 
-Manages server onboarding configuration. Onboarding allows new members to customize their experience by answering questions that automatically assign roles and grant channel access. Requires at least 1 default channel.
+Manages server onboarding configuration. Onboarding allows new members to customize their experience by answering questions that automatically assign roles and grant channel access. Discord currently requires at least 7 default channels to enable onboarding, and at least 5 of them must allow @everyone to View and Send Messages.
 
 ## Example Usage
 
@@ -90,12 +90,12 @@ resource "discord_server_onboarding" "example" {
 
 ### Required
 
-- `default_channel_ids` (List of String) Channel IDs that members get opted into automatically. Minimum 1 required.
+- `default_channel_ids` (List of String) Channel IDs that members get opted into automatically. Discord currently requires at least 7 default channels when onboarding is enabled.
 - `server_id` (String) The ID of the server to configure onboarding for.
 
 ### Optional
 
-- `enabled` (Boolean) Whether onboarding is enabled. Requires minimum 1 default channel when enabled.
+- `enabled` (Boolean) Whether onboarding is enabled. Discord currently requires at least 7 default channels when enabled, and at least 5 of them must allow @everyone to View and Send Messages.
 - `mode` (Number) Onboarding mode. 0 = Default (counts default channels), 1 = Advanced (counts default channels and questions).
 - `prompt` (Block List) Prompts (questions) shown during onboarding and in the Channels & Roles customization tab. (see [below for nested schema](#nestedblock--prompt))
 

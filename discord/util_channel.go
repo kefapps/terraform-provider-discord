@@ -2,6 +2,7 @@ package discord
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -42,6 +43,35 @@ func getDiscordChannelType(name string) (discordgo.ChannelType, bool) {
 	}
 
 	return 0, false
+}
+
+func isTextCompatibleChannelType(channelType discordgo.ChannelType) bool {
+	switch channelType {
+	case discordgo.ChannelTypeGuildText, discordgo.ChannelTypeGuildNews, discordgo.ChannelTypeGuildForum:
+		return true
+	default:
+		return false
+	}
+}
+
+func validateTextCompatibleChannel(ctx context.Context, client *discordgo.Session, serverID string, fieldName string, channelID string) error {
+	if channelID == "" {
+		return nil
+	}
+
+	channel, err := client.Channel(channelID, discordgo.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("failed to fetch %s %s: %w", fieldName, channelID, err)
+	}
+	if channel.GuildID != serverID {
+		return fmt.Errorf("%s %s does not belong to server %s", fieldName, channelID, serverID)
+	}
+	if !isTextCompatibleChannelType(channel.Type) {
+		channelType, _ := getTextChannelType(channel.Type)
+		return fmt.Errorf("%s %s references an unsupported %s channel; only text, news, and forum channels are allowed", fieldName, channelID, channelType)
+	}
+
+	return nil
 }
 
 type Channel struct {

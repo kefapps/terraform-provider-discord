@@ -26,8 +26,31 @@ func TestAccResourceDiscordRole(t *testing.T) {
 					resource.TestCheckResourceAttr(name, "color", "65280"),
 					resource.TestCheckResourceAttr(name, "hoist", "true"),
 					resource.TestCheckResourceAttr(name, "mentionable", "true"),
-					resource.TestCheckResourceAttr(name, "position", "2"),
 					resource.TestCheckResourceAttr(name, "permissions", "1024"),
+					resource.TestCheckResourceAttrSet(name, "position"),
+				),
+			},
+		},
+	})
+}
+
+func TestAccResourceDiscordRoleOrdering(t *testing.T) {
+	testServerID := os.Getenv("DISCORD_TEST_SERVER_ID")
+	if testServerID == "" {
+		t.Skip("DISCORD_TEST_SERVER_ID envvar must be set for acceptance tests")
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: providerFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccResourceDiscordRoleOrdering(testServerID),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("discord_role.moderator", "position", "1"),
+					resource.TestCheckResourceAttr("discord_role.core_team", "position", "2"),
+					resource.TestCheckResourceAttr("discord_role.moderator", "permissions", "0"),
+					resource.TestCheckResourceAttr("discord_role.core_team", "permissions", "0"),
 				),
 			},
 		},
@@ -46,7 +69,25 @@ func testAccResourceDiscordRole(channelID string) string {
         color = data.discord_color.green.dec
         hoist = true
   	    mentionable = true
-        position = 2
         permissions = 1024
 	}`, channelID)
+}
+
+func testAccResourceDiscordRoleOrdering(serverID string) string {
+	return fmt.Sprintf(`
+	resource "discord_role" "moderator" {
+		server_id   = "%[1]s"
+		name        = "terraform-test-role-moderator"
+		permissions = 0
+		position    = 1
+	}
+
+	resource "discord_role" "core_team" {
+		server_id   = "%[1]s"
+		name        = "terraform-test-role-core-team"
+		permissions = 0
+		position    = 2
+
+		depends_on = [discord_role.moderator]
+	}`, serverID)
 }

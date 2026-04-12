@@ -11,6 +11,8 @@ La source de verite du chantier reste [docs/plans/2026-04-12-discord-provider-fo
 
 ## Resources
 
+Core surfaces:
+
 - `discord_category_channel`
 - `discord_channel_permission`
 - `discord_forum_channel`
@@ -22,11 +24,15 @@ La source de verite du chantier reste [docs/plans/2026-04-12-discord-provider-fo
 - `discord_role`
 - `discord_role_everyone`
 - `discord_server`
-- `discord_server_onboarding`
 - `discord_system_channel`
 - `discord_text_channel`
 - `discord_voice_channel`
 - `discord_webhook`
+
+Experimental Community surfaces:
+
+- `discord_server_onboarding`
+- `discord_welcome_screen`
 
 ## Data Sources
 
@@ -53,12 +59,16 @@ Le fork est prevu pour etre consomme localement via `dev_overrides`, sans public
 ```hcl
 provider_installation {
   dev_overrides {
-    "registry.terraform.io/kefjbo/discord" = "/absolute/path/to/discord-iac-provider/dist/linux_amd64"
+    "registry.terraform.io/kefjbo/discord" = "/absolute/path/to/discord-iac-provider/dist/<os>_<arch>"
   }
 
   direct {}
 }
 ```
+
+Le script `./bin/build` installe aussi automatiquement le binaire local sous `~/.terraform.d/plugins/registry.terraform.io/kefjbo/discord/0.0.0-dev/<os>_<arch>/`.
+
+Le guide complet pour consommer ce fork depuis un autre repo est dans [docs/using-the-local-fork.md](docs/using-the-local-fork.md).
 
 3. Utiliser ensuite le provider dans un blueprint Terraform/OpenTofu :
 
@@ -83,6 +93,13 @@ Les tests existants reposent sur :
 - `DISCORD_TEST_SERVER_ID`
 - `TF_ACC=1` pour executer les tests d'acceptance Terraform
 
+## End-to-end Examples
+
+- `examples/community-server-minimal`
+- `examples/community-server-with-forums-and-onboarding`
+
 ## Release
 
 Le workflow de release upstream est conserve dans [`.github/workflows/release.yml`](.github/workflows/release.yml). Aucun processus de publication n'est active pour cette phase de fork local.
+
+Le point de sortie L2 et la decision go/no-go pour une diffusion publique ulterieure sont documentes dans [docs/public-readiness-assessment.md](docs/public-readiness-assessment.md).
