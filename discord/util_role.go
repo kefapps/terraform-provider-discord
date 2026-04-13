@@ -57,6 +57,18 @@ func findRoleById(array []*discordgo.Role, id string) *discordgo.Role {
 	return nil
 }
 
+func roleIndexFromPosition(roleCount int, position int) int {
+	index := roleCount - position
+	if index < 1 {
+		index = 1
+	}
+	if index >= roleCount {
+		index = roleCount - 1
+	}
+
+	return index
+}
+
 func reorderRoles(ctx context.Context, m interface{}, serverId string, role *discordgo.Role, position int) (bool, diag.Diagnostics) {
 	client := m.(*Context).Session
 
@@ -69,9 +81,21 @@ func reorderRoles(ctx context.Context, m interface{}, serverId string, role *dis
 		return false, diag.Errorf("Role somehow does not exists")
 	}
 
-	moveRole(roles, index, position)
+	roles = moveRole(roles, index, roleIndexFromPosition(len(roles), position))
 
-	if roles, err = client.GuildRoleReorder(serverId, roles, discordgo.WithContext(ctx)); err != nil {
+	reorderPayload := make([]*discordgo.Role, 0, len(roles)-1)
+	for index, guildRole := range roles {
+		if index == 0 {
+			continue
+		}
+
+		reorderPayload = append(reorderPayload, &discordgo.Role{
+			ID:       guildRole.ID,
+			Position: len(roles) - index,
+		})
+	}
+
+	if roles, err = client.GuildRoleReorder(serverId, reorderPayload, discordgo.WithContext(ctx)); err != nil {
 		return false, diag.Errorf("Failed to re-order roles: %s", err.Error())
 	}
 
