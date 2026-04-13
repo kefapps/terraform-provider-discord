@@ -30,6 +30,29 @@ func TestAccResourceDiscordMessageContent(t *testing.T) {
 	})
 }
 
+func TestAccResourceDiscordMessagePinnedContent(t *testing.T) {
+	testChannelID := os.Getenv("DISCORD_TEST_PINNED_CHANNEL_ID")
+	if testChannelID == "" {
+		t.Skip("DISCORD_TEST_PINNED_CHANNEL_ID envvar must be set for pinned-message acceptance tests")
+	}
+	name := "discord_message.example"
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: providerFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccResourceDiscordPinnedMessageContent(testChannelID),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "channel_id", testChannelID),
+					resource.TestCheckResourceAttr(name, "content", "Hello, World from Terraform!"),
+					resource.TestCheckResourceAttr(name, "tts", "false"),
+					resource.TestCheckResourceAttr(name, "pinned", "true"),
+				),
+			},
+		},
+	})
+}
+
 func TestAccResourceDiscordMessageEmbed(t *testing.T) {
 	testChannelID := os.Getenv("DISCORD_TEST_CHANNEL_ID")
 	if testChannelID == "" {
@@ -60,6 +83,16 @@ func testAccResourceDiscordMessageContent(channelID string) string {
 	resource "discord_message" "example" {
       channel_id = "%[1]s"
       content = "Hello, World from Terraform!"
+	  tts = false
+	}`, channelID)
+}
+
+func testAccResourceDiscordPinnedMessageContent(channelID string) string {
+	return fmt.Sprintf(`
+	resource "discord_message" "example" {
+      channel_id = "%[1]s"
+      content = "Hello, World from Terraform!"
+      pinned = true
 	  tts = false
 	}`, channelID)
 }
