@@ -87,12 +87,12 @@ func baseServerSchema() map[string]*schema.Schema {
 		"rules_channel_id": {
 			Type:        schema.TypeString,
 			Optional:    true,
-			Description: "ID of the rules channel for Community servers.",
+			Description: "ID of the rules channel for Community servers. Must reference a text or news channel visible to the bot.",
 		},
 		"public_updates_channel_id": {
 			Type:        schema.TypeString,
 			Optional:    true,
-			Description: "ID of the public updates channel for Community servers.",
+			Description: "ID of the public updates channel for Community servers. Must reference a text or news channel visible to the bot.",
 		},
 		"premium_progress_bar_enabled": {
 			Type:        schema.TypeBool,
@@ -672,7 +672,7 @@ func validateManagedServerCommunityChannels(ctx context.Context, client *discord
 	fields := []string{"rules_channel_id", "public_updates_channel_id"}
 	for _, field := range fields {
 		channelID := d.Get(field).(string)
-		if err := validateTextCompatibleChannel(ctx, client, server.ID, field, channelID); err != nil {
+		if err := validateManagedServerCommunityChannel(ctx, client, server.ID, field, channelID); err != nil {
 			if shouldTolerateManagedServerChannelValidationError(err, server, field, channelID) {
 				continue
 			}
