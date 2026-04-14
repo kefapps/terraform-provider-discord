@@ -21,8 +21,9 @@ Variables additionnelles selon les tests :
 
 - Creer un serveur Discord dedie aux tests d'acceptance.
 - Inviter le bot de test avant le premier run.
-- Activer Community manuellement dans l'interface Discord pour la sandbox si tu veux executer `discord_server_onboarding`, `discord_welcome_screen` ou verifier les champs Community de `discord_managed_server`. Discord refuse la conversion Community via bot token avec `Missing Access`.
-- Reserver quelques salons texte jetables pour les liaisons Community (`rules_channel_id`, `public_updates_channel_id`) si le scenario de test ne les cree pas lui-meme.
+- `discord_managed_server.community_enabled` peut reussir via bot token sur une sandbox reelle, a condition que le bot puisse gerer la guild et que `rules_channel_id` / `public_updates_channel_id` pointent deja vers des channels valides.
+- Pour `discord_server_onboarding` et `discord_welcome_screen`, garde une sandbox deja activee en Community avant les tests. Ces scenarios ne font pas eux-memes le bootstrap Community.
+- Reserver quelques salons texte ou announcement (`news`) jetables pour les liaisons Community (`rules_channel_id`, `public_updates_channel_id`) si le scenario de test ne les cree pas lui-meme.
 - Monter le role du bot au-dessus des roles que les tests peuvent creer ou reordonner, sinon les scenarios `discord_role` echouent avec `Missing Permissions`.
 - Le scenario `discord_server_onboarding` suppose deja un serveur Community et cree lui-meme les 7 default channels requis par Discord. Parmi eux, au moins 5 doivent laisser `@everyone` ecrire.
 

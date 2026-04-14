@@ -60,6 +60,10 @@ func TestAccResourceDiscordManagedServerCommunity(t *testing.T) {
 				),
 			},
 			{
+				Config:   testAccResourceDiscordManagedServerCommunity(t, testServerID, "Managed server acceptance"),
+				PlanOnly: true,
+			},
+			{
 				Config: testAccResourceDiscordManagedServerCommunity(t, testServerID, "Managed server acceptance updated"),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("discord_managed_server.community", "server_id", testServerID),
@@ -70,6 +74,10 @@ func TestAccResourceDiscordManagedServerCommunity(t *testing.T) {
 					resource.TestCheckResourceAttr("discord_managed_server.community", "default_message_notifications", "1"),
 					resource.TestCheckResourceAttr("discord_managed_server.community", "explicit_content_filter", "2"),
 				),
+			},
+			{
+				Config:   testAccResourceDiscordManagedServerCommunity(t, testServerID, "Managed server acceptance updated"),
+				PlanOnly: true,
 			},
 		},
 	})

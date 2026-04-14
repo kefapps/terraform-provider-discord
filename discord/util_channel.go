@@ -54,6 +54,15 @@ func isTextCompatibleChannelType(channelType discordgo.ChannelType) bool {
 	}
 }
 
+func isManagedServerCommunityChannelType(channelType discordgo.ChannelType) bool {
+	switch channelType {
+	case discordgo.ChannelTypeGuildText, discordgo.ChannelTypeGuildNews:
+		return true
+	default:
+		return false
+	}
+}
+
 func validateTextCompatibleChannel(ctx context.Context, client *discordgo.Session, serverID string, fieldName string, channelID string) error {
 	if channelID == "" {
 		return nil
@@ -69,6 +78,26 @@ func validateTextCompatibleChannel(ctx context.Context, client *discordgo.Sessio
 	if !isTextCompatibleChannelType(channel.Type) {
 		channelType, _ := getTextChannelType(channel.Type)
 		return fmt.Errorf("%s %s references an unsupported %s channel; only text, news, and forum channels are allowed", fieldName, channelID, channelType)
+	}
+
+	return nil
+}
+
+func validateManagedServerCommunityChannel(ctx context.Context, client *discordgo.Session, serverID string, fieldName string, channelID string) error {
+	if channelID == "" {
+		return nil
+	}
+
+	channel, err := client.Channel(channelID, discordgo.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("failed to fetch %s %s: %w; managed server Community bindings must reference channels visible to the bot", fieldName, channelID, err)
+	}
+	if channel.GuildID != serverID {
+		return fmt.Errorf("%s %s does not belong to server %s", fieldName, channelID, serverID)
+	}
+	if !isManagedServerCommunityChannelType(channel.Type) {
+		channelType, _ := getTextChannelType(channel.Type)
+		return fmt.Errorf("%s %s references an unsupported %s channel; only text and news channels are allowed for Community server bindings", fieldName, channelID, channelType)
 	}
 
 	return nil

@@ -86,8 +86,9 @@ terraform plan
 ## Discord-specific Notes
 
 - `discord_server_onboarding` and `discord_welcome_screen` require a Community server.
-- Community conversion itself is not reliably achievable through a bot token; enable Community manually in the Discord UI first.
-- `rules_channel_id`, `public_updates_channel_id`, and `welcome_channel.channel_id` should reference text-compatible channels.
+- `discord_managed_server.community_enabled = true` can work through a bot token on a real sandbox when the bot can manage the guild and the Community channel bindings are already valid.
+- `discord_server_onboarding` and `discord_welcome_screen` still assume a server that is already in Community mode. For those resources, keep manual Community activation in the Discord UI as the safest bootstrap path unless you have already verified `discord_managed_server` on the target server.
+- `rules_channel_id` and `public_updates_channel_id` should reference text or announcement (`news`) channels that remain visible to the bot. `welcome_channel.channel_id` accepts text-compatible channels.
 - Sandbox setup, required bot permissions, and the optional smoke acceptance command are documented in [docs/testing-acceptance.md](testing-acceptance.md).
 
 ## Recommended Starting Points

@@ -45,9 +45,9 @@ resource "discord_managed_server" "my_server" {
 - `owner_id` (String) Owner ID of the server. Setting this will transfer ownership.
 - `preferred_locale` (String) Preferred locale of the server.
 - `premium_progress_bar_enabled` (Boolean) Whether the server boost progress bar is enabled.
-- `public_updates_channel_id` (String) ID of the public updates channel for Community servers.
+- `public_updates_channel_id` (String) ID of the public updates channel for Community servers. Must reference a text or news channel visible to the bot.
 - `region` (String) Region of the server.
-- `rules_channel_id` (String) ID of the rules channel for Community servers.
+- `rules_channel_id` (String) ID of the rules channel for Community servers. Must reference a text or news channel visible to the bot.
 - `splash_data_uri` (String) Data URI of an image to set the splash image of the server to. Overrides `splash_url`
 - `splash_url` (String) Remote URL to set the splash image of the server to.
 - `verification_level` (Number) Verification level of the server.
