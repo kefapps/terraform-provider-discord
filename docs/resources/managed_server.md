@@ -15,7 +15,7 @@ A resource to create a server.
 ```terraform
 resource "discord_managed_server" "my_server" {
   server_id                    = "my-server-id"
-  description                  = "Ansyo beta sandbox"
+  description                  = "Community beta sandbox"
   preferred_locale             = "en-US"
   community_enabled            = true
   rules_channel_id             = "rules-channel-id"
