@@ -432,6 +432,84 @@ func buildServerMutableGuildParams(d *schema.ResourceData, server *discordgo.Gui
 	return params, edit, nil
 }
 
+func shouldUseCommunityBootstrapTwoPhase(d *schema.ResourceData, server *discordgo.Guild, includeAll bool) bool {
+	if hasGuildFeature(server.Features, discordgo.GuildFeatureCommunity) {
+		return false
+	}
+
+	if includeAll {
+		if v, ok := d.GetOkExists("community_enabled"); ok {
+			return v.(bool)
+		}
+		return false
+	}
+
+	return d.HasChange("community_enabled") && d.Get("community_enabled").(bool)
+}
+
+func buildCommunityBootstrapGuildParams(d *schema.ResourceData, server *discordgo.Guild) *discordgo.GuildParams {
+	return &discordgo.GuildParams{
+		Features:               mergeGuildFeatures(server.Features, discordgo.GuildFeatureCommunity),
+		RulesChannelID:         d.Get("rules_channel_id").(string),
+		PublicUpdatesChannelID: d.Get("public_updates_channel_id").(string),
+	}
+}
+
+func buildPostCommunityBootstrapGuildParams(params *discordgo.GuildParams) (*discordgo.GuildParams, bool) {
+	postBootstrapParams := *params
+	postBootstrapParams.Features = nil
+	postBootstrapParams.RulesChannelID = ""
+	postBootstrapParams.PublicUpdatesChannelID = ""
+
+	return &postBootstrapParams, guildParamsHasMutableFields(&postBootstrapParams)
+}
+
+func guildParamsHasMutableFields(params *discordgo.GuildParams) bool {
+	return params.Name != "" ||
+		params.Region != "" ||
+		params.VerificationLevel != nil ||
+		params.DefaultMessageNotifications != 0 ||
+		params.ExplicitContentFilter != 0 ||
+		params.AfkChannelID != "" ||
+		params.AfkTimeout != 0 ||
+		params.Icon != "" ||
+		params.OwnerID != "" ||
+		params.Splash != "" ||
+		params.DiscoverySplash != "" ||
+		params.Banner != "" ||
+		params.SystemChannelID != "" ||
+		params.SystemChannelFlags != 0 ||
+		params.PreferredLocale != "" ||
+		params.Description != "" ||
+		params.PremiumProgressBarEnabled != nil
+}
+
+func editGuild(ctx context.Context, client *discordgo.Session, server *discordgo.Guild, params *discordgo.GuildParams, edit bool, d *schema.ResourceData, includeAll bool) (*discordgo.Guild, error) {
+	if !edit {
+		return server, nil
+	}
+
+	if !shouldUseCommunityBootstrapTwoPhase(d, server, includeAll) {
+		return client.GuildEdit(server.ID, params, discordgo.WithContext(ctx))
+	}
+
+	// Discord may ignore some mutable fields, notably description, when the same
+	// PATCH also converts the guild into a Community server. Keep Terraform as a
+	// single apply while splitting Discord API calls into a Community bootstrap
+	// PATCH followed by the remaining mutable fields.
+	updatedServer, err := client.GuildEdit(server.ID, buildCommunityBootstrapGuildParams(d, server), discordgo.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+
+	postBootstrapParams, postBootstrapEdit := buildPostCommunityBootstrapGuildParams(params)
+	if !postBootstrapEdit {
+		return updatedServer, nil
+	}
+
+	return client.GuildEdit(server.ID, postBootstrapParams, discordgo.WithContext(ctx))
+}
+
 func serverSchema() map[string]*schema.Schema {
 	res := baseServerSchema()
 
@@ -495,7 +573,7 @@ func resourceServerCreate(ctx context.Context, d *schema.ResourceData, m interfa
 	}
 
 	if edit {
-		server, err = client.GuildEdit(server.ID, guildParams, discordgo.WithContext(ctx))
+		server, err = editGuild(ctx, client, server, guildParams, edit, d, true)
 		if err != nil {
 			return diag.Errorf("Failed to edit server: %s", err.Error())
 		}
@@ -579,7 +657,7 @@ func resourceServerManagedCreate(ctx context.Context, d *schema.ResourceData, m 
 	}
 
 	if edit {
-		if _, err := client.GuildEdit(server.ID, guildParams, discordgo.WithContext(ctx)); err != nil {
+		if _, err := editGuild(ctx, client, server, guildParams, edit, d, true); err != nil {
 			return diag.Errorf("Failed to edit server: %s", err.Error())
 		}
 	}
@@ -660,7 +738,7 @@ func resourceServerUpdate(ctx context.Context, d *schema.ResourceData, m interfa
 	}
 
 	if edit {
-		if _, err = client.GuildEdit(server.ID, guildParams, discordgo.WithContext(ctx)); err != nil {
+		if _, err = editGuild(ctx, client, server, guildParams, edit, d, false); err != nil {
 			return diag.Errorf("Failed to edit server: %s", err.Error())
 		}
 	}
