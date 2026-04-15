@@ -205,7 +205,7 @@ func TestBuildCommunityBootstrapGuildParamsSplitsRemainingMutableFields(t *testi
 		t.Fatalf("expected bootstrap features %v, got %v", expectedFeatures, bootstrapParams.Features)
 	}
 
-	postBootstrapParams, postBootstrapEdit := buildPostCommunityBootstrapGuildParams(params)
+	postBootstrapParams, postBootstrapEdit := buildPostCommunityBootstrapGuildParams(params, data, true)
 	if !postBootstrapEdit {
 		t.Fatal("expected post-bootstrap edit to include remaining mutable fields")
 	}
@@ -223,6 +223,66 @@ func TestBuildCommunityBootstrapGuildParamsSplitsRemainingMutableFields(t *testi
 	}
 	if postBootstrapParams.PremiumProgressBarEnabled == nil || !*postBootstrapParams.PremiumProgressBarEnabled {
 		t.Fatal("expected post-bootstrap premium progress bar flag")
+	}
+}
+
+func TestPostCommunityBootstrapEditRequiredPreservesZeroValuedChanges(t *testing.T) {
+	data := schema.TestResourceDataRaw(t, resourceDiscordManagedServer().Schema, map[string]interface{}{
+		"server_id":                     "server-123",
+		"community_enabled":             true,
+		"default_message_notifications": 1,
+	})
+	if err := data.Set("default_message_notifications", 0); err != nil {
+		t.Fatalf("failed to reset default_message_notifications: %v", err)
+	}
+
+	if !postCommunityBootstrapEditRequired(data, false) {
+		t.Fatal("expected zero-valued changed fields to still require a post-bootstrap edit")
+	}
+}
+
+func TestBuildPostCommunityBootstrapPayloadPreservesZeroValuedChanges(t *testing.T) {
+	data := schema.TestResourceDataRaw(t, resourceDiscordManagedServer().Schema, map[string]interface{}{
+		"server_id":                     "server-123",
+		"community_enabled":             true,
+		"default_message_notifications": 1,
+		"explicit_content_filter":       2,
+	})
+	if err := data.Set("default_message_notifications", 0); err != nil {
+		t.Fatalf("failed to reset default_message_notifications: %v", err)
+	}
+	if err := data.Set("explicit_content_filter", 0); err != nil {
+		t.Fatalf("failed to reset explicit_content_filter: %v", err)
+	}
+
+	params := &discordgo.GuildParams{
+		Features:               []discordgo.GuildFeature{discordgo.GuildFeatureCommunity},
+		RulesChannelID:         "rules-123",
+		PublicUpdatesChannelID: "updates-123",
+	}
+	postBootstrapParams, postBootstrapEdit := buildPostCommunityBootstrapGuildParams(params, data, false)
+	if !postBootstrapEdit {
+		t.Fatal("expected zero-valued changed fields to require a post-bootstrap edit")
+	}
+
+	payload, err := buildPostCommunityBootstrapPayload(postBootstrapParams, data, false)
+	if err != nil {
+		t.Fatalf("expected post-bootstrap payload, got error: %v", err)
+	}
+	if got := payload["default_message_notifications"]; got != 0 {
+		t.Fatalf("expected default_message_notifications=0 in payload, got %#v", got)
+	}
+	if got := payload["explicit_content_filter"]; got != 0 {
+		t.Fatalf("expected explicit_content_filter=0 in payload, got %#v", got)
+	}
+	if _, ok := payload["features"]; ok {
+		t.Fatal("expected post-bootstrap payload to exclude features")
+	}
+	if _, ok := payload["rules_channel_id"]; ok {
+		t.Fatal("expected post-bootstrap payload to exclude rules_channel_id")
+	}
+	if _, ok := payload["public_updates_channel_id"]; ok {
+		t.Fatal("expected post-bootstrap payload to exclude public_updates_channel_id")
 	}
 }
 

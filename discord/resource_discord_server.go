@@ -455,33 +455,86 @@ func buildCommunityBootstrapGuildParams(d *schema.ResourceData, server *discordg
 	}
 }
 
-func buildPostCommunityBootstrapGuildParams(params *discordgo.GuildParams) (*discordgo.GuildParams, bool) {
+func postCommunityBootstrapEditRequired(d *schema.ResourceData, includeAll bool) bool {
+	if includeAll {
+		return true
+	}
+
+	keys := []string{
+		"icon_url",
+		"icon_data_uri",
+		"splash_url",
+		"splash_data_uri",
+		"afk_channel_id",
+		"afk_timeout",
+		"verification_level",
+		"default_message_notifications",
+		"explicit_content_filter",
+		"name",
+		"region",
+		"description",
+		"preferred_locale",
+		"premium_progress_bar_enabled",
+		"owner_id",
+	}
+	for _, key := range keys {
+		if d.HasChange(key) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func buildPostCommunityBootstrapGuildParams(params *discordgo.GuildParams, d *schema.ResourceData, includeAll bool) (*discordgo.GuildParams, bool) {
 	postBootstrapParams := *params
 	postBootstrapParams.Features = nil
 	postBootstrapParams.RulesChannelID = ""
 	postBootstrapParams.PublicUpdatesChannelID = ""
 
-	return &postBootstrapParams, guildParamsHasMutableFields(&postBootstrapParams)
+	return &postBootstrapParams, postCommunityBootstrapEditRequired(d, includeAll)
 }
 
-func guildParamsHasMutableFields(params *discordgo.GuildParams) bool {
-	return params.Name != "" ||
-		params.Region != "" ||
-		params.VerificationLevel != nil ||
-		params.DefaultMessageNotifications != 0 ||
-		params.ExplicitContentFilter != 0 ||
-		params.AfkChannelID != "" ||
-		params.AfkTimeout != 0 ||
-		params.Icon != "" ||
-		params.OwnerID != "" ||
-		params.Splash != "" ||
-		params.DiscoverySplash != "" ||
-		params.Banner != "" ||
-		params.SystemChannelID != "" ||
-		params.SystemChannelFlags != 0 ||
-		params.PreferredLocale != "" ||
-		params.Description != "" ||
-		params.PremiumProgressBarEnabled != nil
+func buildPostCommunityBootstrapPayload(params *discordgo.GuildParams, d *schema.ResourceData, includeAll bool) (map[string]interface{}, error) {
+	data, err := discordgo.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+
+	payload := map[string]interface{}{}
+	if err := discordgo.Unmarshal(data, &payload); err != nil {
+		return nil, fmt.Errorf("%w: %s", discordgo.ErrJSONUnmarshal, err)
+	}
+
+	// discordgo.GuildParams omits zero-valued ints, but these are valid values
+	// for guild notification and content-filter settings.
+	if includeAll || d.HasChange("default_message_notifications") {
+		payload["default_message_notifications"] = d.Get("default_message_notifications").(int)
+	}
+	if includeAll || d.HasChange("explicit_content_filter") {
+		payload["explicit_content_filter"] = d.Get("explicit_content_filter").(int)
+	}
+
+	return payload, nil
+}
+
+func editGuildPostCommunityBootstrap(ctx context.Context, client *discordgo.Session, guildID string, params *discordgo.GuildParams, d *schema.ResourceData, includeAll bool) (*discordgo.Guild, error) {
+	payload, err := buildPostCommunityBootstrapPayload(params, d, includeAll)
+	if err != nil {
+		return nil, err
+	}
+
+	body, err := client.RequestWithBucketID("PATCH", discordgo.EndpointGuild(guildID), payload, discordgo.EndpointGuild(guildID), discordgo.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+
+	updatedServer := &discordgo.Guild{}
+	if err := discordgo.Unmarshal(body, updatedServer); err != nil {
+		return nil, fmt.Errorf("%w: %s", discordgo.ErrJSONUnmarshal, err)
+	}
+
+	return updatedServer, nil
 }
 
 func editGuild(ctx context.Context, client *discordgo.Session, server *discordgo.Guild, params *discordgo.GuildParams, edit bool, d *schema.ResourceData, includeAll bool) (*discordgo.Guild, error) {
@@ -502,12 +555,12 @@ func editGuild(ctx context.Context, client *discordgo.Session, server *discordgo
 		return nil, err
 	}
 
-	postBootstrapParams, postBootstrapEdit := buildPostCommunityBootstrapGuildParams(params)
+	postBootstrapParams, postBootstrapEdit := buildPostCommunityBootstrapGuildParams(params, d, includeAll)
 	if !postBootstrapEdit {
 		return updatedServer, nil
 	}
 
-	return client.GuildEdit(server.ID, postBootstrapParams, discordgo.WithContext(ctx))
+	return editGuildPostCommunityBootstrap(ctx, client, server.ID, postBootstrapParams, d, includeAll)
 }
 
 func serverSchema() map[string]*schema.Schema {
