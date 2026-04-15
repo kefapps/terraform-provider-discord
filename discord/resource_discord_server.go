@@ -432,6 +432,137 @@ func buildServerMutableGuildParams(d *schema.ResourceData, server *discordgo.Gui
 	return params, edit, nil
 }
 
+func shouldUseCommunityBootstrapTwoPhase(d *schema.ResourceData, server *discordgo.Guild, includeAll bool) bool {
+	if hasGuildFeature(server.Features, discordgo.GuildFeatureCommunity) {
+		return false
+	}
+
+	if includeAll {
+		if v, ok := d.GetOkExists("community_enabled"); ok {
+			return v.(bool)
+		}
+		return false
+	}
+
+	return d.HasChange("community_enabled") && d.Get("community_enabled").(bool)
+}
+
+func buildCommunityBootstrapGuildParams(d *schema.ResourceData, server *discordgo.Guild) *discordgo.GuildParams {
+	return &discordgo.GuildParams{
+		Features:               mergeGuildFeatures(server.Features, discordgo.GuildFeatureCommunity),
+		RulesChannelID:         d.Get("rules_channel_id").(string),
+		PublicUpdatesChannelID: d.Get("public_updates_channel_id").(string),
+	}
+}
+
+func postCommunityBootstrapEditRequired(d *schema.ResourceData, includeAll bool) bool {
+	if includeAll {
+		return true
+	}
+
+	keys := []string{
+		"icon_url",
+		"icon_data_uri",
+		"splash_url",
+		"splash_data_uri",
+		"afk_channel_id",
+		"afk_timeout",
+		"verification_level",
+		"default_message_notifications",
+		"explicit_content_filter",
+		"name",
+		"region",
+		"description",
+		"preferred_locale",
+		"premium_progress_bar_enabled",
+		"owner_id",
+	}
+	for _, key := range keys {
+		if d.HasChange(key) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func buildPostCommunityBootstrapGuildParams(params *discordgo.GuildParams, d *schema.ResourceData, includeAll bool) (*discordgo.GuildParams, bool) {
+	postBootstrapParams := *params
+	postBootstrapParams.Features = nil
+	postBootstrapParams.RulesChannelID = ""
+	postBootstrapParams.PublicUpdatesChannelID = ""
+
+	return &postBootstrapParams, postCommunityBootstrapEditRequired(d, includeAll)
+}
+
+func buildPostCommunityBootstrapPayload(params *discordgo.GuildParams, d *schema.ResourceData, includeAll bool) (map[string]interface{}, error) {
+	data, err := discordgo.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+
+	payload := map[string]interface{}{}
+	if err := discordgo.Unmarshal(data, &payload); err != nil {
+		return nil, fmt.Errorf("%w: %s", discordgo.ErrJSONUnmarshal, err)
+	}
+
+	// discordgo.GuildParams omits zero-valued ints, but these are valid values
+	// for guild notification and content-filter settings.
+	if includeAll || d.HasChange("default_message_notifications") {
+		payload["default_message_notifications"] = d.Get("default_message_notifications").(int)
+	}
+	if includeAll || d.HasChange("explicit_content_filter") {
+		payload["explicit_content_filter"] = d.Get("explicit_content_filter").(int)
+	}
+
+	return payload, nil
+}
+
+func editGuildPostCommunityBootstrap(ctx context.Context, client *discordgo.Session, guildID string, params *discordgo.GuildParams, d *schema.ResourceData, includeAll bool) (*discordgo.Guild, error) {
+	payload, err := buildPostCommunityBootstrapPayload(params, d, includeAll)
+	if err != nil {
+		return nil, err
+	}
+
+	body, err := client.RequestWithBucketID("PATCH", discordgo.EndpointGuild(guildID), payload, discordgo.EndpointGuild(guildID), discordgo.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+
+	updatedServer := &discordgo.Guild{}
+	if err := discordgo.Unmarshal(body, updatedServer); err != nil {
+		return nil, fmt.Errorf("%w: %s", discordgo.ErrJSONUnmarshal, err)
+	}
+
+	return updatedServer, nil
+}
+
+func editGuild(ctx context.Context, client *discordgo.Session, server *discordgo.Guild, params *discordgo.GuildParams, edit bool, d *schema.ResourceData, includeAll bool) (*discordgo.Guild, error) {
+	if !edit {
+		return server, nil
+	}
+
+	if !shouldUseCommunityBootstrapTwoPhase(d, server, includeAll) {
+		return client.GuildEdit(server.ID, params, discordgo.WithContext(ctx))
+	}
+
+	// Discord may ignore some mutable fields, notably description, when the same
+	// PATCH also converts the guild into a Community server. Keep Terraform as a
+	// single apply while splitting Discord API calls into a Community bootstrap
+	// PATCH followed by the remaining mutable fields.
+	updatedServer, err := client.GuildEdit(server.ID, buildCommunityBootstrapGuildParams(d, server), discordgo.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+
+	postBootstrapParams, postBootstrapEdit := buildPostCommunityBootstrapGuildParams(params, d, includeAll)
+	if !postBootstrapEdit {
+		return updatedServer, nil
+	}
+
+	return editGuildPostCommunityBootstrap(ctx, client, server.ID, postBootstrapParams, d, includeAll)
+}
+
 func serverSchema() map[string]*schema.Schema {
 	res := baseServerSchema()
 
@@ -495,7 +626,7 @@ func resourceServerCreate(ctx context.Context, d *schema.ResourceData, m interfa
 	}
 
 	if edit {
-		server, err = client.GuildEdit(server.ID, guildParams, discordgo.WithContext(ctx))
+		server, err = editGuild(ctx, client, server, guildParams, edit, d, true)
 		if err != nil {
 			return diag.Errorf("Failed to edit server: %s", err.Error())
 		}
@@ -579,7 +710,7 @@ func resourceServerManagedCreate(ctx context.Context, d *schema.ResourceData, m 
 	}
 
 	if edit {
-		if _, err := client.GuildEdit(server.ID, guildParams, discordgo.WithContext(ctx)); err != nil {
+		if _, err := editGuild(ctx, client, server, guildParams, edit, d, true); err != nil {
 			return diag.Errorf("Failed to edit server: %s", err.Error())
 		}
 	}
@@ -660,7 +791,7 @@ func resourceServerUpdate(ctx context.Context, d *schema.ResourceData, m interfa
 	}
 
 	if edit {
-		if _, err = client.GuildEdit(server.ID, guildParams, discordgo.WithContext(ctx)); err != nil {
+		if _, err = editGuild(ctx, client, server, guildParams, edit, d, false); err != nil {
 			return diag.Errorf("Failed to edit server: %s", err.Error())
 		}
 	}
